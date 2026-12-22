@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Conversation inbox</h1>
+<div class="metrics">
+  <div><strong>{{ metrics.total }}</strong><span>NDR conversations</span></div>
+  <div><strong>{{ metrics.resolved }}</strong><span>Resolved</span></div>
+  <div><strong>{{ metrics.rescue_actions }}</strong><span>Rescue actions confirmed</span></div>
+  <div><strong>{{ metrics.desk }}</strong><span>Desk queue</span></div>
+  <div><strong>{{ metrics.stopped }}</strong><span>Opted out</span></div>
+  <div><strong>{{ "%.1f"|format(metrics.median_hours) if metrics.median_hours is not none else "—" }}</strong><span>Median hours to resolve</span></div>
+  <div><strong>{{ cost.per_rescue if cost and cost.per_rescue is not none else "—" }}</strong><span>Estimated INR per rescue action</span></div>
+</div>
+<label for="filter">Filter conversations</label>
+<input id="filter" placeholder="Search shipment or status" oninput="for(const r of document.querySelectorAll('tbody tr')) r.hidden=!r.innerText.toLowerCase().includes(this.value.toLowerCase())">
+<div class="table"><table>
+  <thead><tr><th>Shipment</th><th>Reason</th><th>Status</th><th>Updated</th></tr></thead>
+  <tbody>{% for row in rows %}
+    <tr><td><a href="/console/{{ row.id }}">{{ row.awb }}</a></td><td>{{ row.reason }}</td>
+    <td>{{ row.state.status }}</td><td>{{ row.updated_at }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Delivery chat{% endblock %}
+{% block content %}
+<section class="chat">
+  <h1>Delivery chat</h1>
+  <p>Choose how we can help with your delivery.</p>
+  <div id="messages" class="messages" aria-live="polite">
+    {% for m in row.messages %}
+    <article class="bubble {{ m.role }}"><small>{{ m.role }}</small><div>{{ m.body }}</div></article>
+    {% endfor %}
+  </div>
+  <form id="send">
+    <label for="text">Your message</label>
+    <div class="compose"><input id="text" maxlength="2000" required autocomplete="off"><button>Send</button></div>
+  </form>
+  <p id="notice" role="status"></p>
+</section>
+<script src="/static/chat.js" defer></script>
+{% endblock %}

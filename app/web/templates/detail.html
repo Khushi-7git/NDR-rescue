@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/console">← Inbox</a></p>
+<h1>Shipment {{ row.awb }}</h1>
+<p>Status: <strong>{{ row.state.status }}</strong> · {{ row.reason }}</p>
+<p><a href="/chat/{{ row.id }}">Open customer chat</a></p>
+<div class="messages">
+{% for m in row.messages %}
+  <article class="bubble {{ m.role }}"><small>{{ m.role }}</small><div>{{ m.body }}</div></article>
+{% endfor %}
+</div>
+{% if row.state.status not in ["stopped", "resolved"] %}
+<form method="post" action="/console/{{ row.id }}/take">
+  {% if row.state.status == "desk" %}
+    <button name="action" value="release">Return to agent</button>
+  {% else %}
+    <button name="action" value="take">Take over</button>
+  {% endif %}
+</form>
+{% if row.state.status == "desk" %}
+<form method="post" action="/console/{{ row.id }}/reply">
+  <label for="template">Desk reply</label>
+  <select name="template" id="template">
+    <option value="start">Offer options</option><option value="date">Ask for date and slot</option>
+    <option value="address">Ask for address</option><option value="bye">End politely</option>
+  </select>
+  <button>Send reply</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

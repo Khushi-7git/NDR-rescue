@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+python-dotenv
+psycopg[binary]
+jinja2
+python-multipart
+pytest
+tzdata

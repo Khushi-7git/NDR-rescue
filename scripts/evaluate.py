@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import date
 
 from app.agent.engine import handle, reminder
+from app.agent.language import classify_language
 
 LABELS = {"reattempt", "address_update", "prepaid", "rto", "no_reply",
           "close_politely", "no_promise", "redirect", "opt_out"}
@@ -40,7 +41,7 @@ def prediction(state, turns):
         return "close_politely"
     if state.get("behaviour") in ("redirect", "no_promise"):
         return state["behaviour"]
-    action = state.get("outcome") or state.get("action")
+    action = state.get("outcome") if state.get("status") == "resolved" else None
     return {"address": "address_update"}.get(action, action) or "unclassified"
 
 
@@ -61,9 +62,21 @@ def evaluate(path):
                 state, _ = reminder(state, False)
             actual = prediction(state, example["customer_turns"])
             expected = gold["action"]
+            language = example["language"]
+            counts[("language", language, "total")] += 1
+            counts[("language", language, "total", expected)] += 1
+            counts[("outcome", expected, "total")] += 1
+            if example["customer_turns"]:
+                detected = classify_language(example["customer_turns"][0])
+                counts[("detection", language, "total")] += 1
+                counts[("detection", language, "matched")] += detected.language == language
+                counts[("detection", language, "confidence_sum")] += detected.confidence
             counts["total"] += 1
             if actual == expected:
                 counts["matched"] += 1
+                counts[("language", language, "matched")] += 1
+                counts[("language", language, "matched", expected)] += 1
+                counts[("outcome", expected, "matched")] += 1
             else:
                 mismatches[(expected if expected in LABELS else "other",
                             actual if actual in LABELS else "unclassified")] += 1
@@ -91,6 +104,19 @@ if __name__ == "__main__":
     args = parser.parse_args()
     counts, mismatches = evaluate(args.path)
     print(f"Action matches {counts['matched']}/{counts['total']}")
+    for group in ("language", "outcome"):
+        names = sorted({key[1] for key in counts if isinstance(key, tuple) and len(key) == 3 and key[0] == group})
+        print(f"Action accuracy by {group}:")
+        for name in names:
+            matched, total = counts[(group, name, "matched")], counts[(group, name, "total")]
+            print(f"  {name}: {matched}/{total} ({matched / total:.1%})")
+    print("Language detection on first customer turn:")
+    for language in ("en", "hi", "hinglish", "ta"):
+        total = counts[("detection", language, "total")]
+        matched = counts[("detection", language, "matched")]
+        confidence = counts[("detection", language, "confidence_sum")]
+        if total:
+            print(f"  {language}: {matched}/{total} ({matched / total:.1%}), mean confidence {confidence / total:.2f}")
     print(f"Date and slot matches {counts['date_slot_match']}/{counts['date_total']}")
     print(f"Address matches {counts['address_match']}/{counts['address_total']}")
     print("Address fields", {key: counts["address_" + key] for key in ("line1", "landmark", "pincode")})

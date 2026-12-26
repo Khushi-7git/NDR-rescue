@@ -1,19 +1,97 @@
-{% extends "base.html" %}
-{% block title %}Delivery chat{% endblock %}
-{% block content %}
-<section class="chat">
-  <h1>Delivery chat</h1>
-  <p>Choose how we can help with your delivery.</p>
-  <div id="messages" class="messages" aria-live="polite">
+<!doctype html>
+<html lang="{{ row.state.language if row.state.language in ['hi', 'ta'] else 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delivery support · Dellivery</title>
+  <link rel="stylesheet" href="/static/chat.css">
+</head>
+<body class="chat-page">
+{% set labels = {
+  "en": ["Your message", "Send"],
+  "hi": ["आपका संदेश", "भेजें"],
+  "hinglish": ["Aapka message", "Bhejein"],
+  "ta": ["உங்கள் செய்தி", "அனுப்பு"]
+} %}
+{% set copy = labels.get(row.state.language, labels["en"]) %}
+<main class="chat chat-shell" data-messages-url="/chat/{{ token }}/messages">
+  <header class="chat-header">
+    <span class="chat-avatar" aria-hidden="true">D</span>
+    <div><strong>Dellivery</strong><span>Delivery support</span></div>
+  </header>
+  <div class="chat-demo"><span>Demo: simulated WhatsApp</span></div>
+  <section id="messages" class="chat-messages" aria-label="Conversation" aria-live="polite">
     {% for m in row.messages %}
-    <article class="bubble {{ m.role }}"><small>{{ m.role }}</small><div>{{ m.body }}</div></article>
+    <article class="bubble {{ m.role }}">
+      <small>{{ "Support team" if m.role == "desk" else ("You" if m.role == "customer" else "Dellivery") }}</small>
+      <div>{{ m.body }}</div>
+      {% if m.created_at is defined %}<time class="message-time" datetime="{{ m.created_at }}">{{ m.created_at }}</time>{% endif %}
+    </article>
     {% endfor %}
-  </div>
-  <form id="send">
-    <label for="text">Your message</label>
-    <div class="compose"><input id="text" maxlength="2000" required autocomplete="off"><button>Send</button></div>
-  </form>
-  <p id="notice" role="status"></p>
-</section>
+  </section>
+  <footer class="chat-composer">
+    <p id="notice" role="status"></p>
+    <form id="send">
+      <label class="sr-only" for="text">{{ copy[0] }}</label>
+      <input id="text" maxlength="2000" required autocomplete="off" placeholder="{{ copy[0] }}">
+      <button type="submit" aria-label="{{ copy[1] }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l19 9L3 21l3-8 10-1-10-1z"/></svg>
+      </button>
+    </form>
+  </footer>
+</main>
 <script src="/static/chat.js" defer></script>
-{% endblock %}
+<script>
+// Presentation only. Message requests and retry IDs remain in chat.js.
+document.addEventListener("DOMContentLoaded", () => {
+  const messages = document.querySelector("#messages");
+  const form = document.querySelector("#send");
+  const input = document.querySelector("#text");
+  const send = form.querySelector("button");
+  const notice = document.querySelector("#notice");
+  const roleLabel = role => role === "desk" ? "Support team" : role === "customer" ? "You" : "Dellivery";
+  function formatTime(time) {
+    const date = new Date(time.dateTime);
+    if (!Number.isNaN(date.getTime())) {
+      time.textContent = date.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+      time.title = date.toLocaleString();
+    }
+  }
+  messages.querySelectorAll("time").forEach(formatTime);
+  messages.scrollTop = messages.scrollHeight;
+  if (typeof window.render === "function") {
+    const renderMessages = window.render;
+    window.render = data => {
+      const atBottom = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 32;
+      const previousTop = messages.scrollTop;
+      renderMessages(data);
+      [...messages.children].forEach((bubble, index) => {
+        const item = data.messages[index];
+        bubble.querySelector("small").textContent = roleLabel(item.role);
+        if (item.created_at) {
+          const time = document.createElement("time");
+          time.className = "message-time";
+          time.dateTime = item.created_at;
+          formatTime(time);
+          bubble.append(time);
+        }
+      });
+      messages.scrollTop = atBottom ? messages.scrollHeight : previousTop;
+      queueMicrotask(syncComposer);
+    };
+  }
+  function syncComposer() {
+    const retry = notice.querySelector("button");
+    if (retry && (notice.childNodes.length !== 1 || notice.firstChild !== retry)) {
+      retry.textContent = "Not sent, tap to retry";
+      notice.replaceChildren(retry);
+    }
+    send.disabled = input.disabled || (typeof pending !== "undefined" && Boolean(pending));
+  }
+  form.addEventListener("submit", () => { send.disabled = true; });
+  new MutationObserver(syncComposer).observe(notice, {childList: true, subtree: true, characterData: true});
+  syncComposer();
+});
+</script>
+</body>
+</html>

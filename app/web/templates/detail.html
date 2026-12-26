@@ -3,12 +3,23 @@
 <p><a href="/console">← Inbox</a></p>
 <h1>Shipment {{ row.awb }}</h1>
 <p>Status: <strong>{{ row.state.status }}</strong> · {{ row.reason }}</p>
-<p><a href="/chat/{{ row.id }}">Open customer chat</a></p>
+<p><a href="/chat/{{ token }}">Open customer chat</a></p>
 <div class="messages">
 {% for m in row.messages %}
   <article class="bubble {{ m.role }}"><small>{{ m.role }}</small><div>{{ m.body }}</div></article>
 {% endfor %}
 </div>
+<h2>Shipment timeline</h2>
+<ol>
+{% for event in row.timeline %}
+  <li><time>{{ event.created_at }}</time> · {{ event.event_type | replace("_", " ") }}
+    {% if event.status %} · {{ event.status }}{% endif %}
+    {% if event.step %} / {{ event.step }}{% endif %}
+  </li>
+{% else %}
+  <li>No timeline events yet.</li>
+{% endfor %}
+</ol>
 {% if row.state.status not in ["stopped", "resolved"] %}
 <form method="post" action="/console/{{ row.id }}/take">
   {% if row.state.status == "desk" %}

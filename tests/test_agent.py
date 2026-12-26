@@ -84,6 +84,36 @@ def test_prepaid_requires_confirmation():
     assert tms.calls[0][0] == "prepaid" and "confirmed" in reply
 
 
+def test_lost_write_response_goes_to_desk_after_shipment_read():
+    class LostResponse(FakeTms):
+        def __init__(self):
+            super().__init__()
+            self.reads = 0
+
+        def shipment(self, awb):
+            self.reads += 1
+            return super().shipment(awb)
+
+        def prepaid(self, awb, op):
+            super().prepaid(awb, op)
+            raise TmsError()
+
+    tms = LostResponse()
+    state, _ = handle(start(), "pay online", "test-awb", tms)
+    state, reply = handle(state, "YES", "test-awb", tms)
+    assert state["status"] == "desk"
+    assert state["reconciliation_required"]
+    assert tms.reads == 2 and len(tms.calls) == 1
+    assert "confirmed your request" not in reply
+
+
+def test_ending_chat_does_not_write_an_rto():
+    tms = FakeTms()
+    state, reply = handle(start(), "I don't want to chat", "test-awb", tms)
+    assert state["status"] == "ended" and reply
+    assert not tms.calls
+
+
 def test_no_write_for_invalid_pin():
     tms = FakeTms()
     tms.serviceable = False

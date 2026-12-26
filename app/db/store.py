@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS tms_operations (
     request_hash text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS shipment_timeline (
+    id bigserial PRIMARY KEY,
+    awb text NOT NULL,
+    conversation_id uuid NOT NULL REFERENCES conversations(id),
+    event_type text NOT NULL,
+    status text,
+    step text,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS shipment_timeline_awb ON shipment_timeline(awb, id);
 CREATE TABLE IF NOT EXISTS channel_outbox (
     id bigserial PRIMARY KEY,
     conversation_id uuid NOT NULL REFERENCES conversations(id),
@@ -49,6 +59,10 @@ CREATE TABLE IF NOT EXISTS channel_outbox (
     status text NOT NULL DEFAULT 'pending'
 );
 CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS eval_keys (
+    conversation_id uuid PRIMARY KEY REFERENCES conversations(id),
+    key_enc text NOT NULL
+);
 """
 
 
@@ -74,6 +88,11 @@ class Store:
     def initialize(self):
         with self.connection() as conn:
             conn.execute(SCHEMA)
+            conn.execute("""INSERT INTO shipment_timeline
+                (awb,conversation_id,event_type,status,step,created_at)
+                SELECT awb,id,'conversation_recorded',state->>'status',state->>'step',created_at
+                FROM conversations c WHERE NOT EXISTS
+                (SELECT 1 FROM shipment_timeline t WHERE t.conversation_id=c.id)""")
 
     def ping(self):
         with self.connection() as conn:
@@ -96,8 +115,11 @@ class Store:
             rows = conn.execute("SELECT ndr_id FROM conversations WHERE ndr_id=ANY(%s)", (ids,)).fetchall()
             return {row["ndr_id"] for row in rows}
 
-    def ingest(self, event, initial, language, channel_to=None, conn=None):
+    def ingest(self, event, initial, language, channel_to=None, conn=None, scope=""):
+        from app.agent.brands import brand_name
         ref = customer_ref(event["customer"]["phone"])
+        if scope:  # keep each test key's opt-outs separate
+            ref = hashlib.sha256((scope + ref).encode()).hexdigest()
         with (nullcontext(conn) if conn else self.connection()) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("customer:" + ref,))
             suppressed = conn.execute("SELECT 1 FROM opt_outs WHERE customer_ref=%s", (ref,)).fetchone()
@@ -108,10 +130,11 @@ class Store:
                 """INSERT INTO conversations(id,ndr_id,awb,customer_ref,reason,state,channel_to)
                    VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (ndr_id) DO NOTHING RETURNING id""",
                 (cid, event["ndr_id"], event["awb"], ref, event["reason_code"],
-                 Jsonb({"status": "active", "step": "start", "language": language,
+                 Jsonb({"status": "active", "step": "start", "language": language, "brand": brand_name(event),
                         "city": event["address"].get("city")}), channel_to),
             ).fetchone()
             if row:
+                self.timeline_event(conn, cid, "conversation_opened", {"status": "active", "step": "start"})
                 conn.execute("INSERT INTO messages(conversation_id,role,body) VALUES (%s,'agent',%s)", (cid, initial))
                 if channel_to:
                     conn.execute("INSERT INTO channel_outbox(conversation_id,destination,body) VALUES (%s,%s,%s)",
@@ -133,13 +156,27 @@ class Store:
             state, reply = engine(row["state"], text, row["awb"])
             conn.execute("INSERT INTO messages(conversation_id,external_id,role,body) VALUES (%s,%s,'customer',%s)",
                          (cid, external_id, text))
-            if state.get("status") == "stopped":
+            self.timeline_event(conn, cid, "customer_message", state)
+            if state.get("status") == "stopped" and row["state"].get("status") != "stopped":
                 conn.execute("INSERT INTO opt_outs(customer_ref) VALUES (%s) ON CONFLICT DO NOTHING", (row["customer_ref"],))
-                conn.execute("""UPDATE conversations SET state=jsonb_set(state,'{status}','"stopped"'),
-                             updated_at=now() WHERE customer_ref=%s AND id<>%s""", (row["customer_ref"], cid))
+                others = conn.execute("""SELECT id,state FROM conversations
+                    WHERE customer_ref=%s AND id<>%s FOR UPDATE""", (row["customer_ref"], cid)).fetchall()
+                for other in others:
+                    if other["state"].get("status") == "stopped":
+                        continue
+                    stopped = {**other["state"], "status": "stopped", "step": "stopped"}
+                    self.save_state(conn, other["id"], stopped)
+                    self.timeline_event(conn, other["id"], "customer_blocked", stopped)
+                self.timeline_event(conn, cid, "customer_blocked", state)
+            if state.get("reconciliation_required") and not row["state"].get("reconciliation_required"):
+                history = self.shipment_timeline(conn, row["awb"])
+                if history:
+                    state["last_timeline_event"] = history[-1]["event_type"]
+                self.timeline_event(conn, cid, "timeline_review_required", state)
             self.save_state(conn, cid, state)
             if reply:
                 conn.execute("INSERT INTO messages(conversation_id,role,body) VALUES (%s,'agent',%s)", (cid, reply))
+                self.timeline_event(conn, cid, "reply_recorded", state)
                 if channel_to:
                     conn.execute("UPDATE conversations SET channel_to=%s WHERE id=%s", (channel_to, cid))
                     conn.execute("INSERT INTO channel_outbox(conversation_id,destination,body) VALUES (%s,%s,%s)",
@@ -166,22 +203,42 @@ class Store:
     def delivery_result(self, row, ok):
         with self.connection() as conn:
             conn.execute("UPDATE channel_outbox SET status=%s WHERE id=%s", ("sent" if ok else "unconfirmed", row["id"]))
+            self.timeline_event(conn, row["conversation_id"], "channel_accepted" if ok else "channel_unconfirmed")
             if not ok:
-                conn.execute("""UPDATE conversations SET state=jsonb_set(state,'{status}','"desk"')
-                    WHERE id=%s AND state->>'status'='active'""", (row["conversation_id"],))
+                current = conn.execute("SELECT state FROM conversations WHERE id=%s FOR UPDATE", (row["conversation_id"],)).fetchone()
+                if current and current["state"]["status"] == "active":
+                    self.save_state(conn, row["conversation_id"], {**current["state"], "status": "desk"})
 
     @staticmethod
-    def save_state(conn, cid, state):
+    def timeline_event(conn, cid, event_type, state=None):
+        state = state or {}
+        conn.execute("""INSERT INTO shipment_timeline(awb,conversation_id,event_type,status,step)
+            SELECT awb,id,%s,%s,%s FROM conversations WHERE id=%s""",
+            (event_type, state.get("status"), state.get("step"), cid))
+
+    @classmethod
+    def save_state(cls, conn, cid, state):
+        from app.agent.engine import validate_transition
+        previous = conn.execute("SELECT state FROM conversations WHERE id=%s", (cid,)).fetchone()["state"]
+        validate_transition(previous, state)
         conn.execute("""UPDATE conversations SET state=%s, updated_at=now(),
                      resolved_at=CASE WHEN %s THEN COALESCE(resolved_at,now()) ELSE resolved_at END WHERE id=%s""",
                      (Jsonb(state), state.get("status") == "resolved", cid))
+        if (previous.get("status"), previous.get("step")) != (state.get("status"), state.get("step")):
+            cls.timeline_event(conn, cid, "state_changed", state)
 
     def conversation(self, cid):
         with self.connection() as conn:
             row = conn.execute("SELECT id,awb,reason,state,created_at,updated_at FROM conversations WHERE id=%s", (cid,)).fetchone()
             if row:
                 row["messages"] = conn.execute("SELECT role,body,created_at FROM messages WHERE conversation_id=%s ORDER BY id", (cid,)).fetchall()
+                row["timeline"] = self.shipment_timeline(conn, row["awb"])
             return row
+
+    @staticmethod
+    def shipment_timeline(conn, awb):
+        return conn.execute("""SELECT event_type,status,step,created_at FROM shipment_timeline
+            WHERE awb=%s ORDER BY id""", (awb,)).fetchall()
 
     def inbox(self):
         with self.connection() as conn:
@@ -210,6 +267,7 @@ class Store:
                     self.save_state(conn, row["id"], state)
                 else:
                     conn.execute("INSERT INTO messages(conversation_id,role,body) VALUES (%s,'agent',%s)", (row["id"], reply))
+                    self.timeline_event(conn, row["id"], "reminder_recorded", state)
                     if row["channel_to"]:
                         conn.execute("INSERT INTO channel_outbox(conversation_id,destination,body) VALUES (%s,%s,%s)",
                                      (row["id"], row["channel_to"], reply))
@@ -227,6 +285,7 @@ class Store:
             reply = desk_reply(row["state"], template) if row else None
             if reply:
                 conn.execute("INSERT INTO messages(conversation_id,role,body) VALUES (%s,'desk',%s)", (cid, reply))
+                self.timeline_event(conn, cid, "desk_reply_recorded", row["state"])
                 if row["channel_to"]:
                     conn.execute("INSERT INTO channel_outbox(conversation_id,destination,body) VALUES (%s,%s,%s)",
                                  (cid, row["channel_to"], reply))
@@ -236,10 +295,18 @@ class Store:
         with self.connection() as conn:
             conn.execute("""UPDATE conversations SET state=jsonb_set(state,'{pending_optout}','false')
                             WHERE id=%s""", (cid,))
+            self.timeline_event(conn, cid, "tms_optout_confirmed")
 
     def metrics(self):
         with self.connection() as conn:
             return conn.execute("""SELECT count(*) AS total,
+                count(DISTINCT awb) AS total_shipments,
+                count(DISTINCT awb) FILTER (WHERE state->>'outcome' IN
+                    ('reattempt','address','prepaid')) AS rescued_shipments,
+                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM messages m
+                    WHERE m.conversation_id=conversations.id AND m.role='customer')
+                    OR EXISTS (SELECT 1 FROM channel_outbox o
+                    WHERE o.conversation_id=conversations.id AND o.status='sent')) AS contacted,
                 count(*) FILTER (WHERE state->>'status'='resolved') AS resolved,
                 count(*) FILTER (WHERE state->>'outcome' IN ('reattempt','address','prepaid')) AS rescue_actions,
                 count(*) FILTER (WHERE state->>'status'='desk') AS desk,
@@ -248,3 +315,17 @@ class Store:
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (resolved_at-created_at))/3600)
                     FILTER (WHERE resolved_at IS NOT NULL) AS median_hours
                 FROM conversations""").fetchone()
+    def find_by_ndr(self, ndr_id):
+        with self.connection() as conn:
+            row = conn.execute("SELECT id FROM conversations WHERE ndr_id=%s", (ndr_id,)).fetchone()
+            return row["id"] if row else None
+
+    def save_eval_key(self, cid, key_enc):
+        with self.connection() as conn:
+            conn.execute("""INSERT INTO eval_keys(conversation_id,key_enc) VALUES (%s,%s)
+                ON CONFLICT (conversation_id) DO UPDATE SET key_enc=EXCLUDED.key_enc""", (cid, key_enc))
+
+    def eval_key(self, cid):
+        with self.connection() as conn:
+            row = conn.execute("SELECT key_enc FROM eval_keys WHERE conversation_id=%s", (cid,)).fetchone()
+            return row["key_enc"] if row else None

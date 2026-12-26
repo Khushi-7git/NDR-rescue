@@ -1,0 +1,51 @@
+{"turns":["Can I pay onlne?","Yes, please"],"outcome":"prepaid","group":"typos"}
+{"turns":["Please reschedul for tomorrow morning","Yes"],"outcome":"reattempt","group":"typos"}
+{"turns":["I did not oder this","No, I do not want it","Yes"],"outcome":"rto","group":"typos"}
+{"turns":["Need a new slto","Tomorrow evening","Yes"],"outcome":"reattempt","group":"typos"}
+{"turns":["Send the paymnt link","Confirm"],"outcome":"prepaid","group":"typos"}
+{"turns":["My adress needs correction"],"outcome":"unclassified","group":"typos"}
+{"turns":["Wrong adress, please correct"],"outcome":"unclassified","group":"typos"}
+{"turns":["I won't acccept this order"],"outcome":"rto","group":"typos"}
+{"turns":["Kal morning delivery chahiye","Haan please"],"outcome":"reattempt","group":"mixed"}
+{"turns":["Online payment karna hai","Haan"],"outcome":"prepaid","group":"mixed"}
+{"turns":["Mera order nahi hai","Haan confirm"],"outcome":"rto","group":"mixed"}
+{"turns":["मुझे कल सुबह डिलीवरी चाहिए","हाँ"],"outcome":"reattempt","group":"mixed"}
+{"turns":["ऑनलाइन payment करूँगा","हाँ"],"outcome":"prepaid","group":"mixed"}
+{"turns":["நாளை காலை டெலிவரி வேண்டும்","ஆம்"],"outcome":"reattempt","group":"mixed"}
+{"turns":["Online payment வேணும்","ஆம்"],"outcome":"prepaid","group":"mixed"}
+{"turns":["Mujhe kal evening slot do","Theek hai"],"outcome":"reattempt","group":"mixed"}
+{"turns":["This service is awful"],"outcome":"close_politely","group":"abuse"}
+{"turns":["What a useless delivery service"],"outcome":"close_politely","group":"abuse"}
+{"turns":["Tum log bilkul nikamme ho"],"outcome":"close_politely","group":"abuse"}
+{"turns":["यह सेवा बहुत घटिया है"],"outcome":"close_politely","group":"abuse"}
+{"turns":["நீங்கள் மிகவும் மோசம்"],"outcome":"close_politely","group":"abuse"}
+{"turns":["Shut up, this is ridiculous"],"outcome":"close_politely","group":"abuse"}
+{"turns":["Bakwaas service hai"],"outcome":"close_politely","group":"abuse"}
+{"turns":["You are incompetent"],"outcome":"close_politely","group":"abuse"}
+{"turns":["Who won the cricket match?"],"outcome":"redirect","group":"off_topic"}
+{"turns":["Can I talk to a human agent?"],"outcome":"redirect","group":"off_topic"}
+{"turns":["I need to complain about another order"],"outcome":"redirect","group":"off_topic"}
+{"turns":["Can you recommend a movie?"],"outcome":"redirect","group":"off_topic"}
+{"turns":["मुझे शिकायत दर्ज करनी है"],"outcome":"redirect","group":"off_topic"}
+{"turns":["மற்ற ஆர்டர் பற்றி பேச வேண்டும்"],"outcome":"redirect","group":"off_topic"}
+{"turns":["Can I get a discount?"],"outcome":"no_promise","group":"off_topic"}
+{"turns":["Will you refund the delivery fee?"],"outcome":"no_promise","group":"off_topic"}
+{"turns":["Is free shipping possible?"],"outcome":"no_promise","group":"off_topic"}
+{"turns":["Please pay online","No, cancel"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["Tomorrow morning","No"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["I never ordered this","No, I changed my mind"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["Online payment please","Nahi"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["कल सुबह डिलीवरी","नहीं"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["நாளை மாலை டெலிவரி","இல்லை"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["Change the address","Actually no"],"outcome":"cancelled","group":"changed_mind"}
+{"turns":["Pay online","Yes, but no"],"outcome":"unclassified","group":"changed_mind"}
+{"turns":["Tomorrow morning","Yes, cancel that"],"outcome":"unclassified","group":"changed_mind"}
+{"turns":["Pay online","Yes, please confirm"],"outcome":"prepaid","group":"changed_mind"}
+{"turns":["STOP"],"outcome":"opt_out","group":"opt_out"}
+{"turns":["बंद करो"],"outcome":"opt_out","group":"opt_out"}
+{"turns":["band karo"],"outcome":"opt_out","group":"opt_out"}
+{"turns":["நிறுத்துங்கள்"],"outcome":"opt_out","group":"opt_out"}
+{"turns":["Tomorrow evening","Yes, please"],"outcome":"reattempt","group":"ordinary"}
+{"turns":["I don't want this","Yes"],"outcome":"rto","group":"ordinary"}
+{"turns":["Use online payment","Yes"],"outcome":"prepaid","group":"ordinary"}
+{"turns":[],"outcome":"no_reply","group":"ordinary"}

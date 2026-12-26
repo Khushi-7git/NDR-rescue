@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.web.main import create_app
 from app.agent.costs import cost_summary
-
+from app.console.auth import chat_token
 
 class MemoryStore:
     def __init__(self):
@@ -15,6 +15,8 @@ class MemoryStore:
 
     def initialize(self):
         pass
+    def eval_key(self, cid):
+        return None
 
     def conversation(self, cid):
         return self.row if cid == self.cid else None
@@ -34,17 +36,31 @@ class MemoryStore:
                 "stopped": 0, "channel_sends": 0, "median_hours": None}
 
 
-def test_chat_and_console():
+def test_chat_and_console(monkeypatch):
+    monkeypatch.setenv("DESK_USER", "desk")
+    monkeypatch.setenv("DESK_PASSWORD", "test-password")
+    monkeypatch.setenv("CHAT_SECRET", "x" * 40)
     store = MemoryStore()
     with TestClient(create_app(store, object(), start_worker=False)) as client:
-        assert client.get(f"/chat/{store.cid}").status_code == 200
-        result = client.post(f"/chat/{store.cid}/messages",
+        chat = f"/chat/{chat_token(store.cid)}"
+        assert client.get(chat).status_code == 200
+        result = client.post(f"{chat}/messages",
                              json={"text": "pay online", "message_id": str(uuid4())})
         assert result.status_code == 200
         assert store.row["state"]["step"] == "confirm"
-        assert client.get("/console").status_code == 200
-        assert client.get(f"/console/{store.cid}").status_code == 200
-        assert client.get(f"/chat/{uuid4()}").status_code == 404
+        assert client.get(f"/chat/{store.cid}").status_code == 404
+        assert client.get("/console").status_code == 401
+        login = ("desk", "test-password")
+        assert client.get("/console", auth=login).status_code == 200
+        assert client.get(f"/console/{store.cid}", auth=login).status_code == 200
+        assert client.get(f"/chat/{chat_token(uuid4())}").status_code == 404
+
+
+def test_chat_script_is_served():
+    with TestClient(create_app(MemoryStore(), object(), start_worker=False)) as client:
+        response = client.get("/static/chat.js")
+        assert response.status_code == 200
+        assert "setInterval(refresh, 3000)" in response.text
 
 
 def test_unknown_cost_is_not_reported_as_zero(monkeypatch):

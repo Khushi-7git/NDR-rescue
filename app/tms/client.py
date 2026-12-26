@@ -8,7 +8,7 @@ from collections import deque
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote
-
+import os
 import httpx
 from dotenv import dotenv_values
 
@@ -23,9 +23,9 @@ class TmsError(Exception):
 
 class TmsClient:
     def __init__(self, env_file=None, transport=None, sleep=time.sleep, operations=None,
-                 monotonic=time.monotonic, wall_time=time.time):
+                 monotonic=time.monotonic, wall_time=time.time, api_key=None):
         path = Path(env_file) if env_file else Path(__file__).resolve().parents[2] / ".env"
-        key = dotenv_values(path).get("TMS_API_KEY")
+        key = api_key or dotenv_values(path).get("TMS_API_KEY") or os.getenv("TMS_API_KEY")
         if not key:
             raise TmsError("TMS_API_KEY is missing")
         self._key = key

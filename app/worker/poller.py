@@ -3,6 +3,7 @@ import threading
 from app.channels.twilio import TwilioChannel
 
 from app.agent.engine import confirm_optout, eligible, initial
+from app.agent.brands import brand_name
 
 
 class Poller:
@@ -29,7 +30,8 @@ class Poller:
                 for event in events:
                     if event["ndr_id"] in known or not eligible(event):
                         continue
-                    lang, reply = initial(event["customer"].get("preferred_language"))
+                    lang, reply = initial(event["customer"].get("preferred_language"),
+                                          event.get("reason_code"), brand_name(event))
                     destination = self.twilio.destination(event) if self.twilio else None
                     self.store.ingest(event, reply, lang, destination, conn)
             page = result.get("next_page")

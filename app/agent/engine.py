@@ -3,12 +3,129 @@ import json
 import re
 import uuid
 from datetime import date, datetime, timedelta
+from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
 from app.tms.client import TmsError
+from app.agent.language import classify_language
+from app.agent.brands import apply_tone, brand_language, brand_settings, language_question, permitted_options
 
 IST = ZoneInfo("Asia/Kolkata")
 SLOTS = ("morning", "afternoon", "evening")
+OPENERS = {
+    "en": {
+        "ADDRESS_ISSUE": "We had trouble finding your delivery address. Please share a corrected address.",
+        "COD_NOT_READY": "Cash was not ready for your delivery. Would you like to request online payment?",
+        "CUSTOMER_NOT_REACHABLE": "We could not reach you for delivery. Would you like to choose another slot?",
+        "CUSTOMER_REFUSED": "Your delivery was declined. Would you like the desk to help with the next step?",
+        "FUTURE_DELIVERY_REQUESTED": "You requested a later delivery. Please choose a date and slot.",
+    },
+    "hi": {
+        "ADDRESS_ISSUE": "डिलीवरी का पता ढूँढने में परेशानी हुई। कृपया सही पता भेजें।",
+        "COD_NOT_READY": "डिलीवरी के समय नकद तैयार नहीं था। क्या आप ऑनलाइन भुगतान का अनुरोध करना चाहेंगे?",
+        "CUSTOMER_NOT_REACHABLE": "डिलीवरी के लिए आपसे संपर्क नहीं हो पाया। क्या आप नया समय चुनना चाहेंगे?",
+        "CUSTOMER_REFUSED": "डिलीवरी लेने से मना किया गया था। क्या अगले कदम में डेस्क की मदद चाहिए?",
+        "FUTURE_DELIVERY_REQUESTED": "आपने बाद में डिलीवरी का अनुरोध किया था। कृपया तारीख और समय चुनें।",
+    },
+    "hinglish": {
+        "ADDRESS_ISSUE": "Delivery address dhoondhne mein dikkat hui. Sahi address bhejein.",
+        "COD_NOT_READY": "Delivery ke waqt cash ready nahi tha. Kya aap online payment request karna chahenge?",
+        "CUSTOMER_NOT_REACHABLE": "Delivery ke liye aapse contact nahi ho paaya. Kya aap naya slot chunna chahenge?",
+        "CUSTOMER_REFUSED": "Delivery decline hui thi. Kya agle step ke liye desk ki madad chahiye?",
+        "FUTURE_DELIVERY_REQUESTED": "Aapne baad ki delivery maangi thi. Date aur slot chunein.",
+    },
+    "ta": {
+        "ADDRESS_ISSUE": "டெலிவரி முகவரியைக் கண்டுபிடிப்பதில் சிரமம் ஏற்பட்டது. சரியான முகவரியை அனுப்பவும்.",
+        "COD_NOT_READY": "டெலிவரியின்போது பணம் தயாராக இல்லை. ஆன்லைன் கட்டணத்தைக் கோர விரும்புகிறீர்களா?",
+        "CUSTOMER_NOT_REACHABLE": "டெலிவரிக்காக உங்களைத் தொடர்புகொள்ள முடியவில்லை. புதிய நேரத்தைத் தேர்வு செய்ய விரும்புகிறீர்களா?",
+        "CUSTOMER_REFUSED": "டெலிவரி மறுக்கப்பட்டது. அடுத்த படிக்கு உதவி மையத்தின் உதவி வேண்டுமா?",
+        "FUTURE_DELIVERY_REQUESTED": "நீங்கள் பின்னர் டெலிவரி கேட்டிருந்தீர்கள். தேதி மற்றும் நேரத்தைத் தேர்வு செய்யவும்.",
+    },
+}
+
+STATUS_TRANSITIONS = {
+    "active": {"active", "desk", "resolved", "stopped", "ended"},
+    "desk": {"desk", "active", "stopped"},
+    "resolved": {"resolved", "stopped"},
+    "ended": {"ended", "desk", "stopped"},
+    "stopped": {"stopped"},
+}
+STEPS = {"start", "address", "date", "confirm", "retry", "desk", "done", "stopped", "ended"}
+STEP_TRANSITIONS = {
+    "start": {"start", "address", "date", "confirm", "desk", "ended", "stopped"},
+    "address": {"address", "confirm", "desk", "ended", "stopped"},
+    "date": {"date", "confirm", "desk", "ended", "stopped"},
+    "confirm": {"confirm", "start", "address", "date", "retry", "done", "desk", "ended", "stopped"},
+    "retry": {"retry", "address", "date", "done", "desk", "ended", "stopped"},
+    "desk": {"desk", "start", "stopped"},
+    "done": {"done", "stopped"},
+    "stopped": {"stopped"},
+    "ended": {"ended", "desk", "start", "stopped"},
+}
+
+
+def validate_transition(previous, current):
+    if current.get("status") not in STATUS_TRANSITIONS.get(previous.get("status"), set()):
+        raise ValueError("Invalid conversation status transition")
+    if current.get("step") not in STEP_TRANSITIONS.get(previous.get("step"), set()):
+        raise ValueError("Invalid conversation step transition")
+
+
+def is_stop(text):
+    clean = text.strip()
+    # A command can stand alone or occupy its own sentence.
+    command = (r"stop|बंद करो|बंद कीजिए|रोक दो|रोकें|"
+               r"band karo|band kar do|stop karo|நிறுத்து|நிறுத்துங்கள்")
+    if re.search(rf"(?:^|[,.!?।;]\s*)(?:(?:please|कृपया)\s+)?(?:{command})\s*(?=[.!?।;]|$)", clean, re.I):
+        return True
+    requests = (
+        r"\b(?:stop|quit|cease)\s+(?:messaging|texting|calling|contacting)\b"
+        r"|\b(?:stop|quit|cease)\s+sending\s+(?:(?:me|us)\s+)?(?:messages|texts)\b"
+        r"|\b(?:do not|don't|dont|never)\s+(?:message|text|call|contact)\s+(?:me|us)\b"
+        r"|\b(?:do not|don't|dont|never)\s+send\s+(?:me|us)\s+(?:any\s+)?(?:messages|texts)\b"
+        r"|\bno more (?:messages|texts|calls)\b"
+        r"|(?:मैसेज|मेसेज|संदेश|कॉल|फोन|फ़ोन|संपर्क)\s*(?:करना\s*|भेजना\s*)?"
+        r"(?:बंद\s*(?:करो|करें|कीजिए)|मत\s*(?:करो|करना|करें|करिए|कीजिए|भेजो|भेजें)|(?:नहीं|न)\s*(?:करो|करें|कीजिए|भेजो|भेजें))"
+        r"|(?:मत|न)\s*(?:भेजो|भेजें)\s*(?:मैसेज|संदेश)"
+        r"|\b(?:message|msg|text|call|contact)\s+(?:mat\s+(?:karo|karna|kar\s*do|bhejo)|"
+        r"(?:karna|bhejna)\s+band\s+(?:karo|kar\s*do))\b"
+        r"|(?:செய்தி|மெசேஜ்|மெசேஜ்|கால்|தொடர்பு)\s*"
+        r"(?:அனுப்ப\s*வேண்டாம்|அனுப்பாதீர்கள்|அனுப்பாதீங்க|அனுப்பாதே|பண்ணாதீங்க|செய்ய\s*வேண்டாம்|வேண்டாம்|கொள்வதை\s*நிறுத்துங்கள்|"
+        r"கொள்ளாதீர்கள்|கொள்ள\s*வேண்டாம்|அனுப்புவதை\s*நிறுத்துங்கள்)"
+    )
+    for match in re.finditer(requests, clean, re.I):
+        # Do not treat a request to continue contacting as an opt-out.
+        prefix = clean[:match.start()]
+        if re.search(r"(?:\b(?:don't|dont|do not|didn't|did not|can't|cannot|won't|shouldn't|never|not)\s+|मत\s+)$", prefix, re.I):
+            continue
+        if re.match(r"stop\s+calling\b", match.group(), re.I):
+            tail = clean[match.end():]
+            if not re.match(r"\s*(?:$|[,.!?;]|(?:me|us)(?=\s*(?:$|[,.!?;]|\b(?:again|please|now|anymore|at|on)\b))|(?:about|regarding)\b)", tail, re.I):
+                continue
+        return True
+    return False
+
+
+def is_time_complaint(text):
+    return bool(re.search(
+        r"\bwast(?:e|ing)\s+(?:(?:my|our|your|the)\s+)?time\b"
+        r"|(?:समय|वक्त|वक़्त).{0,20}बर्बाद|बर्बाद.{0,20}(?:समय|वक्त|वक़्त)"
+        r"|\b(?:time|waqt)\s+(?:mat\s+)?(?:waste|barbaad)\b"
+        r"|நேர.{0,16}வீண|வீண.{0,16}நேர", text, re.I))
+
+
+def confirmation_answer(text):
+    """Recognize an explicit leading answer and reject mixed or qualified replies."""
+    positive = r"yes|confirm|haan|हाँ|हां|ஆம்|ஆமாம்|okay|ok|theek|சரி"
+    negative = r"no|cancel|nahi|nahin|नहीं|नही|இல்லை"
+    clean = text.strip().casefold()
+    if re.match(rf"^(?:{negative})(?=$|[\s,.!?।])", clean):
+        return "no"
+    if not re.match(rf"^(?:{positive})(?=$|[\s,.!?।])", clean):
+        return None
+    if re.search(rf"(?<!\w)(?:{negative}|but|लेकिन|ஆனால்)(?!\w)", clean):
+        return None
+    return "yes"
 TEXT = {
     "en": {
         "start": "We missed your delivery. You can request a new slot, correct your address, or switch to online payment. What would you prefer?",
@@ -88,17 +205,14 @@ TEXT = {
     },
 }
 
+LANGUAGE_QUESTION = (
+    "Please choose English, Hindi, Hinglish or Tamil. "
+    "कृपया भाषा चुनें। மொழியைத் தேர்வு செய்யவும்."
+)
+
 
 def language(text, previous="en"):
-    if re.search(r"[\u0b80-\u0bff]", text):
-        return "ta"
-    if re.search(r"[\u0900-\u097f]", text):
-        return "hi"
-    if re.search(r"\b(kal|aaj|mera|mera|nahi|haan|hai|chahiye|pata|karna|baje|bhejo|delivery nahi)\b", text, re.I):
-        return "hinglish"
-    if len(re.findall(r"\b(please|want|delivery|pay|address|morning|tomorrow|slot|online|cancel)\b", text, re.I)) >= 2:
-        return "en"
-    return previous
+    return classify_language(text).language or previous
 
 
 def parse_slot(text, today=None):
@@ -178,25 +292,44 @@ def extract_address(text, city, draft=None):
     return draft if all(draft.get(k) for k in ("line1", "landmark", "city", "pincode")) else None
 
 
+@dataclass(frozen=True)
+class IntentEstimate:
+    intent: str = "unknown"
+    confidence: float = 0.0
+
+
 def intent(text, classifier=None):
     """Only recognized intent labels may enter the decision flow."""
     patterns = {
         "refuse": r"never ordered|never bought|didn.t (?:order|buy)|not (?:my|mine|ordered)|don.t want|do not want|refuse|return (?:it|this|order)|cancel (?:it|order)|do not send|don.t send|नहीं मंगाया|ऑर्डर नहीं|मेरा नहीं|नहीं चाहिए|order nahi|nahi mangaya|mera nahi|வேண்டாம்|ஆர்டர் செய்யவில்லை",
         "payment": r"prepaid|online|pay online|payment link|\bupi\b|card payment|pay (?:by |with )?card|digital payment|gpay|phonepe|paytm|ऑनलाइन|यूपीआई|பணம்|ஆன்லைன்|கார்டு",
-        "address": r"address|pincode|pin code|पता|पिनकोड|முகவரி|pata",
-        "slot": r"reschedul|another (?:day|time)|new (?:date|slot)|tomorrow|delivery slot|कल|तारीख|slot|kal|நாளை|தேதி",
+        "address": r"address|pincode|pin code|पता(?!\s+नहीं)|पिनकोड|முகவரி|\bpata\b(?!\s+(?:nahi|nahin)\b)",
+        "slot": r"reschedul|another (?:day|time)|new (?:date|slot)|tomorrow|delivery slot|कल|तारीख|slot|\bkal\b|நாளை|தேதி",
     }
     for label, pattern in patterns.items():
         if re.search(pattern, text, re.I):
             return label
-    return classifier(text) if classifier else "unknown"
+    if not classifier:
+        return "unknown"
+    estimate = classifier(text)
+    if isinstance(estimate, IntentEstimate) and estimate.confidence >= 0.75:
+        return estimate.intent
+    return "unknown"
 
 
-def initial(language_code=None):
+def initial(language_code=None, reason_code=None, brand="default"):
     lang = {"english": "en", "hindi": "hi", "hinglish": "hinglish",
             "tamil": "ta", "en": "en", "hi": "hi", "ta": "ta"}.get(
                 (language_code or "").lower(), "en")
-    return lang, TEXT[lang]["start"]
+    settings = brand_settings(brand)
+    lang = brand_language(lang, settings)
+    opener = OPENERS[lang].get(reason_code, TEXT[lang]["start"])
+    reason_action = {"ADDRESS_ISSUE": "address", "COD_NOT_READY": "prepaid",
+                     "CUSTOMER_NOT_REACHABLE": "reattempt", "FUTURE_DELIVERY_REQUESTED": "reattempt",
+                     "CUSTOMER_REFUSED": "rto"}.get(reason_code)
+    if reason_action not in settings["allowed_actions"] and len(settings["allowed_actions"]) < 4:
+        opener = permitted_options(lang, settings, TEXT[lang]["review"])
+    return lang, apply_tone(opener, lang, settings)
 
 
 def eligible(event):
@@ -210,19 +343,36 @@ def reminder(state, already_sent):
     if already_sent:
         state["status"] = "desk"
         return state, None
-    return state, TEXT[state.get("language", "en")]["reminder"]
+    settings = brand_settings(state.get("brand", "default"))
+    lang = brand_language(state.get("language", "en"), settings)
+    state["language"] = lang
+    return state, apply_tone(TEXT[lang]["reminder"], lang, settings)
 
 
 def desk_state(state, take):
     if state.get("status") in ("stopped", "resolved"):
         return None
-    return {**state, "status": "desk" if take else "active"}
+    if not take and state.get("status") != "desk":
+        return None
+    result = {**state, "status": "desk" if take else "active"}
+    if not take and result.get("step") in ("desk", "ended"):
+        result["step"] = "start"
+    return result
 
 
 def desk_reply(state, template):
     if state.get("status") != "desk" or template not in ("start", "date", "address", "bye"):
         return None
-    return TEXT[state.get("language", "en")][template]
+    settings = brand_settings(state.get("brand", "default"))
+    lang = brand_language(state.get("language", "en"), settings)
+    if template == "date" and "reattempt" not in settings["allowed_actions"]:
+        return None
+    if template == "address" and "address" not in settings["allowed_actions"]:
+        return None
+    text = TEXT[lang][template]
+    if template == "start" and len(settings["allowed_actions"]) < 4:
+        text = permitted_options(lang, settings, TEXT[lang]["review"])
+    return apply_tone(text, lang, settings)
 
 
 def confirm_optout(tms, awb):
@@ -239,23 +389,36 @@ def confirmation(msg, action, payload):
     return msg["confirm"]
 
 
-def handle(state, text, awb, tms, classifier=None, today=None):
+def _handle(state, text, awb, tms, classifier=None, today=None):
     """Return updated state and a fixed reply, or None when no message may be sent."""
     state = dict(state)
-    lang = language(text, state.get("language", "en"))
-    state["language"] = lang
-    msg = TEXT[lang]
     clean = text.strip()
-    if re.search(r"\bstop\b|रुकिए|बंद करो|நிறுத்து", clean, re.I):
+    if is_stop(clean):
+        if state.get("status") == "stopped":
+            return state, None
         state.update(status="stopped", step="stopped", pending_optout=True)
         return state, None
-    if state.get("status") in ("stopped", "resolved", "desk"):
+    if state.get("status") in ("stopped", "resolved", "desk", "ended"):
         return state, None
-    if re.search(r"\b(fuck off|go to hell|shut up|idiots?|stupid|useless|bakwa?as|pagal|bewakoof|bekaar|ghatiya|nikamme|besharam|kamine|harami|fools?|terrible|incompetent|pathetic|shameless|moron|dumb|worthless|horrible|awful|worst|nonsense)\b|चुप रहो|बकवास|बेवकूफ|घटिया|निकम्म|मूर्ख|வாயை மூடு|முட்டாள்|மோசம்|பைத்தியம்|கேவலம்", clean, re.I):
+    detected = classify_language(clean)
+    address_data = state.get("step") == "address" and bool(re.search(r"\d", clean))
+    settings = brand_settings(state.get("brand", "default"))
+    lang = (None if address_data else detected.language) or state.get("language", "en")
+    lang = brand_language(lang, settings)
+    state["language"] = lang
+    if not address_data:
+        state["language_confidence"] = round(detected.confidence, 2)
+    msg = TEXT[lang]
+    if is_time_complaint(clean) or re.search(r"\b(fuck off|go to hell|shut up|idiots?|stupid|useless|bakwa?as|pagal|bewakoof|bekaar|ghatiya|nikamme|besharam|kamine|harami|fools?|terrible|incompetent|pathetic|shameless|moron|dumb|worthless|horrible|awful|worst|nonsense)\b|चुप रहो|बकवास|बेवकूफ|घटिया|निकम्म|मूर्ख|बेकार|नालायक|असभ्य|வாயை மூடு|முட்டாள்|மோசம்|பைத்தியம்|கேவலம்|பயனற்ற|பயனில்லை", clean, re.I):
         state.update(status="ended", step="ended")
         return state, msg["bye"]
-    if state.get("status") == "ended":
-        return state, None
+    if re.search(
+        r"\b(?:don.t want to (?:chat|continue)|end (?:this |the )?(?:chat|conversation))\b"
+        r"|बात नहीं करनी|चैट बंद करनी|baat nahi karni|chat band karni"
+        r"|பேச விருப்பம் இல்லை|உரையாடலை முடிக்க", clean, re.I
+    ):
+        state.update(status="ended", step="ended")
+        return state, msg["bye"]
     state.pop("behaviour", None)
     if re.search(r"refund|discount|free delivery|free shipping|छूट|मुफ्त|रिफंड|discount|chh?oot|muft|thallupadi|தள்ளுபடி|இலவச", clean, re.I):
         state["behaviour"] = "no_promise"
@@ -264,10 +427,25 @@ def handle(state, text, awb, tms, classifier=None, today=None):
         state.update(status="desk", step="desk", behaviour="redirect")
         return state, msg["redirect"]
     step = state.get("step", "start")
+    if step == "start" and detected.confidence < 0.65:
+        if state.get("clarification_asked"):
+            state.update(status="desk", step="desk", behaviour="redirect")
+            return state, msg["redirect"]
+        state["language_question_asked"] = True
+        state["clarification_asked"] = True
+        return state, (LANGUAGE_QUESTION if len(settings["languages"]) == 4
+                       else language_question(lang, settings))
+    if state.pop("language_question_asked", False) and clean.casefold() in (
+        "english", "hindi", "hinglish", "tamil", "हिंदी", "தமிழ்"
+    ):
+        state.pop("clarification_asked", None)
+        return state, (msg["start"] if len(settings["allowed_actions"]) == 4
+                       else permitted_options(lang, settings, msg["review"]))
     if step == "confirm":
-        if re.fullmatch(r"yes|haan|हाँ|ஆம்|confirm", clean, re.I):
+        answer = confirmation_answer(clean)
+        if answer == "yes":
             action, payload = state["action"], state["payload"]
-        elif re.fullmatch(r"no|nahi|नहीं|இல்லை|cancel", clean, re.I):
+        elif answer == "no":
             state.update(step="start")
             state.pop("action", None)
             state.pop("payload", None)
@@ -284,6 +462,9 @@ def handle(state, text, awb, tms, classifier=None, today=None):
         if not natural_address and state.get("city"):
             partial_address = extract_address(clean + " 100000", state["city"], state.get("address_draft"))
         if step == "address" or (step == "start" and (natural_address or partial_address)):
+            if "address" not in settings["allowed_actions"]:
+                state.update(status="desk", step="desk")
+                return state, msg["review"]
             payload = natural_address
             if not payload:
                 # Keep a clearly delimited partial address for a later pincode.
@@ -312,13 +493,22 @@ def handle(state, text, awb, tms, classifier=None, today=None):
                 return state, msg["badpin"]
             action = "address"
         elif step == "date":
-            payload = parse_slot(clean)
+            if "reattempt" not in settings["allowed_actions"]:
+                state.update(status="desk", step="desk")
+                return state, msg["review"]
+            payload = parse_slot(clean, today)
             if not payload:
                 return state, msg["date"]
             action = "reattempt"
         else:
             direct_slot = parse_slot(clean, today)
             label = intent(clean, classifier)
+            requested = "reattempt" if direct_slot or label == "slot" else {
+                "address": "address", "payment": "prepaid", "refuse": "rto"
+            }.get(label)
+            if requested and requested not in settings["allowed_actions"]:
+                state.update(status="desk", step="desk")
+                return state, msg["review"]
             if direct_slot or label == "slot":
                 payload = direct_slot
                 if not payload:
@@ -338,10 +528,19 @@ def handle(state, text, awb, tms, classifier=None, today=None):
                 if "?" in clean:
                     state.update(status="desk", step="desk", behaviour="redirect")
                     return state, msg["redirect"]
-                return state, msg["unknown"]
+                if state.get("clarification_asked"):
+                    state.update(status="desk", step="desk", behaviour="redirect")
+                    return state, msg["redirect"]
+                state["clarification_asked"] = True
+                return state, (msg["unknown"] if len(settings["allowed_actions"]) == 4
+                               else permitted_options(lang, settings, msg["review"]))
+        state.pop("clarification_asked", None)
         state.pop("write_started", None)
         state.update(step="confirm", action=action, payload=payload)
         return state, confirmation(msg, action, payload)
+    if action not in settings["allowed_actions"]:
+        state.update(status="desk", step="desk")
+        return state, msg["review"]
     # Stable across retries and process restarts. The TMS deduplicates the write.
     operation = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{awb}:{action}:{json.dumps(payload, sort_keys=True)}"))
     try:
@@ -374,7 +573,23 @@ def handle(state, text, awb, tms, classifier=None, today=None):
             state["write_started"] = True
             tms.rto(awb, payload["reason"], operation)
     except TmsError:
+        if state.get("write_started"):
+            # The client has exhausted its retries with the same operation key.
+            # Read the current shipment before handing an uncertain write to the desk.
+            try:
+                tms.shipment(awb)
+            except TmsError:
+                pass
+            state.update(status="desk", step="desk", reconciliation_required=True)
+            return state, msg["review"]
         state["step"] = "retry"
         return state, msg["retry"]
     state.update(status="resolved", step="done", outcome=action)
     return state, msg["pay" if action == "prepaid" else "done"]
+
+
+def handle(state, text, awb, tms, classifier=None, today=None):
+    settings = brand_settings(state.get("brand", "default"))
+    state = {**state, "language": brand_language(state.get("language", "en"), settings)}
+    updated, reply = _handle(state, text, awb, tms, classifier, today)
+    return updated, apply_tone(reply, updated.get("language", "en"), settings)

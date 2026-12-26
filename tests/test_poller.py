@@ -43,3 +43,28 @@ def test_poll_pages_and_deduplicate(monkeypatch):
     poller.poll()
     assert feed.pages == [1, 2, 1, 2]
     assert set(store.events) == {"test-1", "test-2"}
+
+
+def test_new_ndr_gets_reason_and_language_opener(monkeypatch):
+    monkeypatch.setattr("app.worker.poller.TwilioChannel.configured", lambda *args: None)
+
+    class AddressFeed:
+        def list_ndr(self, page):
+            return {"data": [{
+                "ndr_id": "test-address",
+                "payment_mode": "COD",
+                "reason_code": "ADDRESS_ISSUE",
+                "customer": {"preferred_language": "hi"},
+            }], "next_page": None}
+
+    class RecordingStore(MemoryStore):
+        def ingest(self, event, reply, lang, destination, conn):
+            self.events[event["ndr_id"]] = (lang, reply)
+
+    store = RecordingStore()
+    poller = Poller(store, AddressFeed())
+    poller.poll()
+    poller.poll()
+    assert store.events == {
+        "test-address": ("hi", "डिलीवरी का पता ढूँढने में परेशानी हुई। कृपया सही पता भेजें।")
+    }

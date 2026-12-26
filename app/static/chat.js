@@ -2,7 +2,7 @@ const form = document.querySelector("#send");
 const input = document.querySelector("#text");
 const list = document.querySelector("#messages");
 const notice = document.querySelector("#notice");
-const endpoint = location.pathname + "/messages";
+const endpoint = document.querySelector(".chat").dataset.messagesUrl;
 let pending = null;
 
 function render(data) {
@@ -54,4 +54,4 @@ async function deliver() {
   }
 }
 refresh();
-setInterval(refresh, 5000);
+setInterval(refresh, 3000);

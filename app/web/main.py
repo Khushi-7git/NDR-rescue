@@ -1,15 +1,19 @@
 """FastAPI entry point and thin web chat / desk adapters."""
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import UUID
-
+from dotenv import load_dotenv
+load_dotenv()
+from app.console.auth import conversation_from_token
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-
+import os
+from app.web.eval_api import eval_router, TmsClients
 from app.channels.dispatch import receive
 from app.console.routes import console_router
 from app.db.store import Store
@@ -17,6 +21,7 @@ from app.tms.client import TmsClient
 from app.worker.poller import Poller
 
 ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger(__name__)
 templates = Jinja2Templates(directory=str(ROOT / "web" / "templates"))
 
 
@@ -29,6 +34,7 @@ def create_app(store=None, tms=None, start_worker=True):
     store = store or Store()
     owned_tms = tms is None
     poller = None
+    clients = TmsClients(store)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -46,8 +52,10 @@ def create_app(store=None, tms=None, start_worker=True):
             while not app.state.ready:
                 try:
                     await initialize()
-                except Exception:
+                except Exception as exc:
                     app.state.ready = False
+                    logger.error("Startup initialization failed (%s); retrying in 10 seconds",
+                                 type(exc).__name__)
                     await asyncio.sleep(10)
 
         task = None
@@ -101,26 +109,32 @@ def create_app(store=None, tms=None, start_worker=True):
     def home():
         return RedirectResponse("/console")
 
-    @app.get("/chat/{cid}")
-    def chat(request: Request, cid: UUID):
+    @app.get("/chat/{token}")
+    def chat(request: Request, token: str):
+        cid = UUID(conversation_from_token(token))
         row = get_conversation(cid)
-        return templates.TemplateResponse(request=request, name="chat.html", context={"row": row})
+        return templates.TemplateResponse(request=request, name="chat.html",
+                                          context={"row": row, "token": token})
 
-    @app.get("/chat/{cid}/messages")
-    def messages(cid: UUID):
+    @app.get("/chat/{token}/messages")
+    def messages(token: str):
+        cid = UUID(conversation_from_token(token))
         row = get_conversation(cid)
         return {"messages": row["messages"], "status": row["state"]["status"]}
 
-    @app.post("/chat/{cid}/messages")
-    def send(cid: UUID, incoming: Incoming):
+    @app.post("/chat/{token}/messages")
+    def send(token: str, incoming: Incoming):
+        cid = UUID(conversation_from_token(token))
         get_conversation(cid)
         text = incoming.text.strip()
         if not text:
             raise HTTPException(400, "Message is empty")
-        receive(store, tms, cid, text, str(incoming.message_id))
-        return messages(cid)
+        receive(store, clients.for_conversation(cid, tms), cid, text, str(incoming.message_id))
+        return messages(token)
 
     app.include_router(console_router(store, templates, get_conversation))
+    if os.getenv("EVAL_HOOKS", "").lower() == "true":
+        app.include_router(eval_router(store, clients))
     return app
 
 

@@ -26,7 +26,7 @@
   <tbody>{% for row in rows %}
     <tr data-status="{{ row.state.status }}"><td><a href="/console/{{ row.id }}">{{ row.awb }}</a></td>
     <td>{{ row.state.brand | default("default") }}</td><td>{{ row.reason }}</td>
-    <td>{{ row.state.status }}</td><td>{{ row.updated_at }}</td></tr>
+    <td><span class="badge">{{ row.state.status }}</span></td><td>{{ row.updated_at }}</td></tr>
   {% endfor %}</tbody>
 </table></div>
 <script src="/static/console.js" defer></script>

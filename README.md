@@ -17,7 +17,10 @@ Set these values in the project’s `.env` before starting. Keep that file local
 | --- | --- |
 | `TMS_API_KEY` | Dellivery sandbox key |
 | `DATABASE_URL` | PostgreSQL connection URL |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | Optional intent classifier |
+| `LLM_API_KEY`, `LLM_MODEL` | Optional intent classifier (xAI) |
+| `CHAT_SECRET` | 32+ random characters for chat links and stored test keys |
+| `DESK_USER`, `DESK_PASSWORD` | Console login |
+| `EVAL_HOOKS` | `true` enables the test endpoints |
 | `PILOT_FIXED_COST_INR` | Fixed pilot cost for the dashboard estimate |
 | `LLM_COST_INR_PER_CALL` | Estimated cost per classifier call |
 | `TWILIO_COST_INR_PER_MESSAGE` | Estimated cost per accepted Twilio message |
@@ -35,7 +38,7 @@ Twilio may reject messages outside its permitted session. Unconfirmed sends go t
 ## How it works
 
 - `app/channels/` passes messages to the shared agent and transports replies.
-- `app/agent/` owns intent handling, language templates, STOP, validation, confirmation and decisions. The optional model sees only predefined signal labels.
+- `app/agent/` owns intent handling, language templates, STOP, validation, confirmation and decisions. The optional model (xAI) receives only masked text built from a safe-word list.
 - `app/tms/` is the only TMS client. It retries transient failures, respects the request budget and uses stable idempotency keys for writes.
 - `app/db/` stores conversations, opt-outs and outgoing messages in PostgreSQL.
 - `app/worker/` polls the feed and processes reminders and pending opt-outs.
@@ -55,3 +58,23 @@ python -m scripts.evaluate path/to/sample_conversations.jsonl
 The evaluation harness uses the pilot pack’s nested `gold` fields, a simulated TMS and a fixed Monday for relative dates. It reports aggregate matches only. It compares proposed actions and extracted fields. It does not validate real serviceability or delivery outcomes.
 
 The sandbox API contract is at [Dellivery TMS](https://d2fx6o52qv8n2b.cloudfront.net/).
+
+## Live demo
+
+- Link: TODO
+- Console: `/console` (user `desk`, password TODO, demo data only)
+
+## Feature status
+
+| Feature | Status |
+| --- | --- |
+| Test endpoints, agent, STOP, console login, chat links | Covered by automated tests with fakes |
+| Real TMS write-backs | TODO: record live test result |
+| Live LLM call | Not verified |
+| Desk replies | Fixed templates only, no free text |
+| WhatsApp (Twilio) | Optional, not verified |
+
+## AI usage log
+
+- Codex: wrote and edited most application code.
+- Claude: planning, review, masking module, console login, test endpoints and UI theme.

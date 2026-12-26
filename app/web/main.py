@@ -6,13 +6,19 @@ from pathlib import Path
 from uuid import UUID
 from dotenv import load_dotenv
 load_dotenv()
-from app.console.auth import conversation_from_token
-from fastapi import FastAPI, HTTPException, Request
+from app.console.auth import (
+    SESSION_COOKIE,
+    SESSION_MAX_AGE,
+    conversation_from_token,
+    create_desk_session,
+)
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 import os
+import secrets
 from app.web.eval_api import eval_router, TmsClients
 from app.channels.dispatch import receive
 from app.console.routes import console_router
@@ -79,6 +85,16 @@ def create_app(store=None, tms=None, start_worker=True):
     app.state.ready = False
     app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 
+    @app.exception_handler(HTTPException)
+    async def desk_login_redirect(request: Request, exc: HTTPException):
+        is_console = request.url.path == "/console" or request.url.path.startswith("/console/")
+        is_browser = "text/html" in request.headers.get("accept", "")
+        if (is_console and exc.status_code == 401 and is_browser
+                and not request.headers.get("authorization")):
+            return RedirectResponse("/login", status_code=303)
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
+                            headers=exc.headers)
+
     @app.middleware("http")
     async def wait_for_initialization(request, call_next):
         if not app.state.ready and request.url.path not in ("/health", "/health/ready"):
@@ -108,6 +124,43 @@ def create_app(store=None, tms=None, start_worker=True):
     @app.get("/")
     def home():
         return RedirectResponse("/console")
+
+    @app.get("/login")
+    def login_page(request: Request):
+        return templates.TemplateResponse(request=request, name="login.html", context={"error": None})
+
+    @app.post("/login")
+    def login(request: Request, username: str = Form(...), password: str = Form(...)):
+        expected_user = os.getenv("DESK_USER", "")
+        expected_password = os.getenv("DESK_PASSWORD", "")
+        user_ok = bool(expected_user) and secrets.compare_digest(username.encode(), expected_user.encode())
+        password_ok = bool(expected_password) and secrets.compare_digest(password.encode(), expected_password.encode())
+        if not (expected_user and expected_password and user_ok and password_ok):
+            return templates.TemplateResponse(request=request, name="login.html",
+                                              context={"error": "Sign-in failed."}, status_code=401)
+        response = RedirectResponse("/console", status_code=303)
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
+        response.set_cookie(
+            SESSION_COOKIE,
+            create_desk_session(username),
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            secure=request.url.scheme == "https" or forwarded_proto == "https",
+            samesite="lax",
+        )
+        return response
+
+    @app.post("/logout")
+    def logout(request: Request):
+        response = RedirectResponse("/login", status_code=303)
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
+        response.delete_cookie(
+            SESSION_COOKIE,
+            httponly=True,
+            secure=request.url.scheme == "https" or forwarded_proto == "https",
+            samesite="lax",
+        )
+        return response
 
     @app.get("/chat/{token}")
     def chat(request: Request, token: str):

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Sign in · Dellivery</title>
+  <link rel="stylesheet" href="/static/login.css">
+</head>
+<body class="login-page">
+  <main class="login-stage">
+    <div class="login-photo" aria-hidden="true"><img src="/static/Dellivery_ Fast, Safe, Reliable.png" alt=""></div>
+    <div class="login-shade" aria-hidden="true"></div>
+    <a class="login-wordmark" href="/login" aria-label="Dellivery sign in">Dellivery</a>
+    <section class="login-panel" aria-labelledby="login-title">
+      <p class="login-chip">OPERATIONS DESK</p>
+      <h1 id="login-title">Dellivery</h1>
+      <p class="login-subtitle">NDR rescue console</p>
+      {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+      <form action="/login" method="post">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="login-demo">Demo system with sample data</p>
+    </section>
+  </main>
+</body>
+</html>

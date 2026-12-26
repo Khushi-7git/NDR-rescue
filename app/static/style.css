@@ -2,8 +2,10 @@
 @media(prefers-color-scheme:dark){:root{--bg:#0e1514;--card:#17201f;--text:#e7efed;--muted:#9aaba7;--line:#2a3634;--brand:#2dd4bf;--on:#06201d;--soft:#15302c;--mine:#14433a}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,"Nirmala UI",sans-serif}
-header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:.9rem max(1rem,calc((100% - 1120px)/2));font-size:1.1rem}
-header span{color:var(--muted);font-weight:400;margin-left:.4rem}
+.site-header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:.55rem max(1rem,calc((100% - 1120px)/2));font-size:1.1rem}
+.site-header-inner{max-width:1120px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.site-header span{color:var(--muted);font-weight:400;margin-left:.4rem}
+.logout-button{min-height:44px;padding:.55rem .9rem;border:1px solid var(--line);background:var(--card);color:var(--text)}
 main{max-width:1120px;margin:1.5rem auto;padding:0 1rem}
 h1{font-size:1.6rem;margin:0 0 1rem}h2{font-size:1.1rem;margin-top:2rem}
 a{color:var(--brand);font-weight:600}

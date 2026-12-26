@@ -7,7 +7,12 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header><strong>Dellivery <span>NDR rescue desk</span></strong></header>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <strong>Dellivery <span>NDR rescue desk</span></strong>
+      <form method="post" action="/logout"><button class="logout-button" type="submit">Log out</button></form>
+    </div>
+  </header>
   <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

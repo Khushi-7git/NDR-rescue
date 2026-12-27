@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+<link rel="stylesheet" href="/static/dashboard.css">
 <p><a href="/console">← Inbox</a></p>
 <h1>Shipment {{ row.awb }}</h1>
 <p>Status: <strong>{{ row.state.status }}</strong> · {{ row.reason }}</p>

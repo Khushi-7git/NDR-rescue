@@ -18,7 +18,7 @@ India AI Open, Round 2 (FDE Build)
 
 ## 🔑 Test login
 
-Username `desk` · Password `TODO_DEMO_PASSWORD` · sample data only.
+Username `desk` · Password `cm-cBf6F6BVzmhK-` · sample data only.
 A free host may take a while to answer the first request.
 
 **Try it:** log in → pick a shipment → *Open customer chat* → ask for a new slot → confirm → watch the console update.

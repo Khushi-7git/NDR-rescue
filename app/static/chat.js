@@ -22,6 +22,7 @@ function render(data) {
   input.disabled = closed;
   form.querySelector("button").disabled = closed;
   if (closed) notice.textContent = "This conversation is closed.";
+  else if (data.status === "desk") notice.textContent = "Our support team has your message and will reply here.";
 }
 async function refresh() {
   if (pending) return;

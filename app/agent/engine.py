@@ -116,7 +116,7 @@ def is_time_complaint(text):
 
 def confirmation_answer(text):
     """Recognize an explicit leading answer and reject mixed or qualified replies."""
-    positive = r"yes|confirm|haan|हाँ|हां|ஆம்|ஆமாம்|okay|ok|theek|சரி"
+    positive = r"yes|confirm|haan|haanji|haa|हाँ|हां|ஆம்|ஆமாம்|okay|ok|theek|சரி"
     negative = r"no|cancel|nahi|nahin|नहीं|नही|இல்லை"
     clean = text.strip().casefold()
     if re.match(rf"^(?:{negative})(?=$|[\s,.!?।])", clean):

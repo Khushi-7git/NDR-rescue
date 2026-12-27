@@ -10,7 +10,7 @@ class LanguageResult:
 
 
 ROMAN_HINDI = set(
-    "aaj kal parso mera meri mujhe nahi nahin haan han hai hain ho hun "
+    "aaj kal parso mera meri mujhe nahi nahin haan han ha haa haanji hai hain ho hun "
     "chahiye chahte karna karo kardo karein bhejo bhejein bhejna pata ghar "
     "subah dopahar shaam baje samay dusra dobara par se ke liye mein hum "
     "aap aapko mera wala mat ruko band mangaya mangwaya theek".split()

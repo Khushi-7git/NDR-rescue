@@ -26,7 +26,8 @@ A free host may take a while to answer the first request.
 **Setup (1 minute)**
 1. Open [/health/ready](https://ndr-rescue-5k46.onrender.com/health/ready) and wait for `{"ready":true}`.
 2. Open the [console](https://ndr-rescue-5k46.onrender.com/console) and log in.
-3. Click a shipment with status `active`, then **Open customer chat** (use a new tab).
+3. Click a shipment with status `desk` (no reply moves it there). Click
+   **Return to agent**, then **Open customer chat**.
  
 **Use a different shipment for each scenario.**
  
